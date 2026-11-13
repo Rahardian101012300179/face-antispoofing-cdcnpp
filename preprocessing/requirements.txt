@@ -1,0 +1,21 @@
+# ==============================================================================
+# REQUIREMENTS - Library Python yang Dibutuhkan
+# ==============================================================================
+# Install semua dependensi dengan perintah:
+#   pip install -r requirements.txt
+# ==============================================================================
+
+# Computer Vision
+opencv-python>=4.8.0
+
+# Face Detection (MediaPipe dari Google)
+mediapipe>=0.10.0
+
+# Konfigurasi YAML
+PyYAML>=6.0
+
+# Progress bar di terminal
+tqdm>=4.65.0
+
+# Manipulasi gambar (opsional, OpenCV sudah cukup, tapi Pillow berguna untuk fallback)
+Pillow>=10.0.0

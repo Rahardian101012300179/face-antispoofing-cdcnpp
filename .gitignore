@@ -1,0 +1,8 @@
+﻿venv/
+raw_videos/
+processed_frames/
+saved_model/
+demo_results/
+__pycache__/
+*.pth
+*.pt

@@ -1,0 +1,25 @@
+# ---------------------- INPUT ----------------------
+raw_videos_dir: "raw_videos"
+
+# ---------------------- PRE‑PROCESSING ----------------------
+skip_frames: 10                # ambil 1 frame per 10 frame
+margin_ratio: 0.20            # margin 20% di sekitar bounding box
+output_img_size: 256          # semua gambar di‑resize ke 256×256
+output_quality: 95            # JPG quality 0‑100
+output_dir: "processed_frames"
+
+# ---------------------- SPLIT ----------------------
+split:
+  train:
+    - "subjek_01"
+    - "subjek_02"
+  val:
+    - "subjek_03"
+  test:
+    - "subjek_04"
+
+# ---------------------- TRAINING ----------------------
+batch_size: 32
+num_workers: 0                # 0 disarankan untuk Windows agar menghindari multiprocessing issue
+class_weights: [2.0, 1.0]     # (live, spoof) – rasio bobot kelas
+log_level: "INFO"
