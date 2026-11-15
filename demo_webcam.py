@@ -2,6 +2,8 @@ import cv2
 import time
 import os
 import sys
+import csv
+from datetime import datetime
 from pathlib import Path
 from collections import deque
 import numpy as np
@@ -39,7 +41,23 @@ def main():
     model.load_state_dict(ckpt["state_dict"])
     model.eval()
     threshold = ckpt.get("threshold", 0.65)
+    threshold = min(0.95, max(0.10, float(threshold)))
+    # Skala skor harus sama dengan skala saat threshold dihitung.
+    # Checkpoint baru menyimpan target_live_mean; checkpoint lama memakai 1 - depth.mean().
+    score_scale = float(ckpt.get("target_live_mean", 1.0))
+    if "target_live_mean" not in ckpt:
+        print("[WARNING] checkpoint lama: skor dihitung dalam skala 1 - depth.mean()")
     print(f"[INFO] Berhasil memuat model: {model_path.name} (threshold val = {threshold:.3f})")
+
+    # Folder output laporan demo
+    results_dir = BASE_DIR / "demo_results"
+    shots_dir = results_dir / "screenshots"
+    os.makedirs(str(shots_dir), exist_ok=True)
+    log_csv = results_dir / "session_log.csv"
+    if not log_csv.exists():
+        with open(str(log_csv), "w", newline="") as f:
+            csv.writer(f).writerow(["timestamp", "label", "raw_score", "smooth_score",
+                                    "depth_mean", "threshold", "screenshot"])
 
     # 2. Transformasi Gambar (Sesuai Pipeline Training)
     transform = transforms.Compose([
@@ -60,7 +78,18 @@ def main():
         return
 
     # Buffer smoothing untuk meredam fluktuasi noise per-frame
-    history_scores = deque(maxlen=6)
+    history_scores = deque(maxlen=10)
+
+    # Statistik sesi
+    session_start = time.time()
+    count_live = 0
+    count_spoof = 0
+    score_sum = 0.0
+    score_n = 0
+    screenshots = []
+    notify_text = ""
+    notify_until = 0.0
+    last_label, last_raw, last_depth = "NONE", 0.0, 0.0
 
     print("=" * 65)
     print(" DEMO WEBCAM REAL-TIME FACE ANTI-SPOOFING (CDCN) ".center(65, "="))
@@ -68,6 +97,8 @@ def main():
     print("Instruksi:")
     print(" - Tekan tombol '+' / '=' untuk menaikkan threshold liveness")
     print(" - Tekan tombol '-' / '_' untuk menurunkan threshold liveness")
+    print(" - Tekan tombol 's' untuk menyimpan screenshot")
+    print(" - Tekan tombol 'r' untuk reset statistik sesi")
     print(" - Tekan tombol 'q' atau 'ESC' untuk menutup jendela.")
     print("=" * 65)
 
@@ -87,51 +118,67 @@ def main():
         rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         results = face_detector.process(rgb_frame)
 
+        # Ambil hanya 1 wajah terbesar (luas bbox terbesar)
+        best_det, best_area = None, 0.0
         if results.detections:
             for det in results.detections:
-                bbox = det.location_data.relative_bounding_box
+                bb = det.location_data.relative_bounding_box
+                area = (bb.width * w) * (bb.height * h)
+                if area > best_area:
+                    best_area, best_det = area, det
 
-                bx, by = bbox.xmin * w, bbox.ymin * h
-                bw, bh = bbox.width * w, bbox.height * h
+        if best_det is not None:
+            bbox = best_det.location_data.relative_bounding_box
+            bx, by = bbox.xmin * w, bbox.ymin * h
+            bw, bh = bbox.width * w, bbox.height * h
 
-                x1 = int(bx - margin_ratio * bw)
-                y1 = int(by - margin_ratio * bh)
-                x2 = int(bx + bw + margin_ratio * bw)
-                y2 = int(by + bh + margin_ratio * bh)
+            x1 = int(bx - margin_ratio * w)
+            y1 = int(by - margin_ratio * h)
+            x2 = int(bx + bw + margin_ratio * w)
+            y2 = int(by + bh + margin_ratio * h)
 
-                # Pastikan batas koordinat tidak melebihi frame
-                x1, y1 = max(x1, 0), max(y1, 0)
-                x2, y2 = min(x2, w), min(y2, h)
+            # Pastikan batas koordinat tidak melebihi frame
+            x1, y1 = max(x1, 0), max(y1, 0)
+            x2, y2 = min(x2, w), min(y2, h)
 
-                crop = frame[y1:y2, x1:x2]
-                if crop.size == 0 or (x2 - x1 < 20) or (y2 - y1 < 20):
-                    continue
-
+            crop = frame[y1:y2, x1:x2]
+            if crop.size == 0 or (x2 - x1 < 20) or (y2 - y1 < 20):
+                history_scores.clear()
+            else:
                 # Konversi crop ke tensor PyTorch
                 crop_rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
                 pil_crop = Image.fromarray(crop_rgb)
                 input_tensor = transform(pil_crop).unsqueeze(0).to(device)
 
-                # Prediksi Liveness dengan CDCN
+                # Satu forward pass saja: depth map + skor spoof
                 with torch.no_grad():
-                    raw_spoof_prob = model.spoof_score(input_tensor).item()  # 0.0 (pasti live) s/d 1.0 (pasti spoof)
+                    depth_map = model(input_tensor)
+                    raw_spoof_prob = float(np.clip(1.0 - depth_map.mean().item() / score_scale, 0.0, 1.0))
+                    depth_mean = depth_map.mean().item()
 
-                # Temporal smoothing (rata-rata bergerak 6 frame terakhir)
+                # Temporal smoothing (rata-rata bergerak 10 frame terakhir)
                 history_scores.append(raw_spoof_prob)
                 smooth_spoof_prob = sum(history_scores) / len(history_scores)
 
                 # Tentukan status berdasarkan threshold
                 if smooth_spoof_prob > threshold:
                     label = "SPOOF"
-                    conf = smooth_spoof_prob * 100.0
+                    conf = 50.0 + 50.0 * ((smooth_spoof_prob - threshold) / max(1e-5, 1.0 - threshold))
                     color = (0, 0, 255)  # Merah (BGR)
+                    count_spoof += 1
                 else:
                     label = "LIVE"
-                    conf = (1.0 - smooth_spoof_prob) * 100.0
+                    conf = 50.0 + 50.0 * ((threshold - smooth_spoof_prob) / max(1e-5, threshold))
                     color = (0, 255, 0)  # Hijau (BGR)
+                    count_live += 1
+                conf = float(np.clip(conf, 0.0, 100.0))
+                score_sum += smooth_spoof_prob
+                score_n += 1
+                last_label, last_raw, last_depth = label, raw_spoof_prob, depth_mean
 
                 text = f"{label} ({conf:.1f}%)"
-                debug_text = f"Raw: {smooth_spoof_prob:.2f} | Thresh: {threshold:.2f}"
+                debug_text = (f"Raw: {raw_spoof_prob:.2f} | Avg: {smooth_spoof_prob:.2f} | "
+                              f"Depth: {depth_mean:.2f} | Thr: {threshold:.2f}")
 
                 # Gambar kotak bounding box
                 cv2.rectangle(frame, (x1, y1), (x2, y2), color, 3)
@@ -146,6 +193,22 @@ def main():
                 cv2.putText(frame, debug_text, (x1, min(y2 + 22, h - 10)),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 0), 2)
 
+                # Mini depth map 32x32 -> 96x96 (rentang tetap 0..1, bukan min-max per frame)
+                d = np.clip(depth_map[0, 0].cpu().numpy(), 0.0, 1.0)
+                d_u8 = (d * 255).astype(np.uint8)
+                d_big = cv2.resize(d_u8, (96, 96), interpolation=cv2.INTER_CUBIC)
+                d_color = cv2.applyColorMap(d_big, cv2.COLORMAP_JET)
+                dy1 = h - 96 - 40
+                dx1 = 20
+                if dy1 > 0:
+                    frame[dy1:dy1 + 96, dx1:dx1 + 96] = d_color
+                    cv2.rectangle(frame, (dx1, dy1), (dx1 + 96, dy1 + 96), (255, 255, 255), 1)
+                    cv2.putText(frame, "Depth Map", (dx1, dy1 - 6),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
+        else:
+            # Tidak ada wajah: kosongkan buffer agar skor tidak nyangkut
+            history_scores.clear()
+
         # Hitung dan Tampilkan FPS & Info Kontrol
         curr_time = time.time()
         fps = 1.0 / (curr_time - prev_time) if (curr_time - prev_time) > 0 else 0
@@ -153,14 +216,21 @@ def main():
 
         cv2.putText(frame, f"FPS: {fps:.1f} | Ambang Batas (Threshold): {threshold:.2f}", (20, 35),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
-        cv2.putText(frame, "Atur Threshold: tekan '+' (naik) / '-' (turun) | Keluar: 'q'", (20, h - 20),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.55, (200, 200, 200), 1)
+        cv2.putText(frame, "Threshold: '+'/'-' | Screenshot: 's' | Reset: 'r' | Keluar: 'q'",
+                    (20, h - 20), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (200, 200, 200), 1)
+
+        if notify_text and time.time() < notify_until:
+            cv2.putText(frame, notify_text, (20, 70), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
 
         cv2.imshow("TACDCN+ Face Anti-Spoofing Live Demo", frame)
 
         # Keyboard event
         key = cv2.waitKey(1) & 0xFF
-        if key == ord('q') or key == 27:
+        if key == 27:
+            break
+        ch = chr(key).lower() if 0 <= key < 256 else ""
+
+        if ch == "q":
             break
         elif key == ord('+') or key == ord('='):
             threshold = min(0.95, round(threshold + 0.05, 2))
@@ -168,9 +238,54 @@ def main():
         elif key == ord('-') or key == ord('_'):
             threshold = max(0.10, round(threshold - 0.05, 2))
             print(f"[INFO] Threshold diturunkan menjadi: {threshold:.2f}")
+        elif ch == "r":
+            history_scores.clear()
+            count_live = count_spoof = 0
+            score_sum, score_n = 0.0, 0
+            session_start = time.time()
+            screenshots.clear()
+            notify_text, notify_until = "Statistik sesi direset!", time.time() + 2.0
+            print("[INFO] Statistik sesi direset.")
+        elif ch == "s":
+            ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+            cur_label = last_label
+            shot_path = shots_dir / f"screenshot_{ts}_{cur_label}.jpg"
+            cv2.imwrite(str(shot_path), frame)
+            screenshots.append(shot_path.name)
+            with open(str(log_csv), "a", newline="") as f:
+                csv.writer(f).writerow([
+                    datetime.now().strftime("%Y-%m-%d %H:%M:%S"), cur_label,
+                    f"{last_raw:.4f}",
+                    f"{(score_sum / score_n) if score_n else 0.0:.4f}",
+                    f"{last_depth:.4f}", f"{threshold:.2f}", shot_path.name,
+                ])
+            notify_text, notify_until = "Screenshot tersimpan!", time.time() + 2.0
+            print(f"[INFO] Screenshot tersimpan: {shot_path.name}")
 
     cap.release()
     cv2.destroyAllWindows()
+
+    # ---------------- Laporan sesi demo ----------------
+    duration = time.time() - session_start
+    avg_score = (score_sum / score_n) if score_n else 0.0
+    report = [
+        "LAPORAN SESI DEMO WEBCAM - FACE ANTI-SPOOFING (CDCN++)",
+        "=" * 60,
+        f"Tanggal        : {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+        f"Durasi sesi    : {duration:.1f} detik",
+        f"Total prediksi : {count_live + count_spoof} frame",
+        f"  LIVE         : {count_live} frame",
+        f"  SPOOF        : {count_spoof} frame",
+        f"Rata-rata skor spoof : {avg_score:.4f}",
+        f"Threshold dipakai    : {threshold:.2f}",
+        f"Jumlah screenshot    : {len(screenshots)}",
+    ]
+    if screenshots:
+        report.append("Daftar screenshot:")
+        report += [f"  - {s}" for s in screenshots]
+    with open(str(results_dir / "demo_report.txt"), "w") as f:
+        f.write("\n".join(report) + "\n")
+    print(f"[INFO] Laporan demo disimpan: {results_dir / 'demo_report.txt'}")
     print("[INFO] Demo webcam ditutup.")
 
 if __name__ == "__main__":

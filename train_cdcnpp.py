@@ -21,7 +21,9 @@ import sys
 import json
 import math
 import random
+import shutil
 import logging
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -52,6 +54,23 @@ root = os.path.join(cfg.get("output_dir", "processed_frames"))
 IMG_SIZE = cfg.get("output_img_size", 256)
 DEPTH_SIZE = 32
 
+
+def get_live_mask(size=DEPTH_SIZE, device="cpu"):
+    """Peta depth target untuk wajah LIVE: kubah Gaussian halus (tengah ~1.0, tepi ~0.3)."""
+    lin = torch.linspace(-1.0, 1.0, size, device=device)
+    yy, xx = torch.meshgrid(lin, lin, indexing="ij")
+    mask = 0.3 + 0.7 * torch.exp(-(xx ** 2 + yy ** 2) / (2 * 0.85 ** 2))
+    return mask.view(1, 1, size, size)
+
+
+TARGET_LIVE_MEAN = float(get_live_mask().mean())
+
+
+def depth_to_spoof_score(depth):
+    """0 = live, 1 = spoof. Dinormalisasi terhadap rata-rata target depth live."""
+    return 1.0 - (depth.mean(dim=(1, 2, 3)) / TARGET_LIVE_MEAN).clamp(0.0, 1.0)
+
+
 MEAN = [0.485, 0.456, 0.406]
 STD = [0.229, 0.224, 0.225]
 
@@ -59,6 +78,7 @@ train_transform = transforms.Compose([
     transforms.Resize((IMG_SIZE, IMG_SIZE)),
     transforms.RandomHorizontalFlip(p=0.5),
     transforms.ColorJitter(brightness=0.35, contrast=0.35, saturation=0.2),
+    transforms.RandomApply([transforms.GaussianBlur(kernel_size=3, sigma=(0.1, 1.2))], p=0.3),
     transforms.ToTensor(),
     transforms.Normalize(mean=MEAN, std=STD),
 ])
@@ -177,8 +197,7 @@ class CDCNpp(nn.Module):
     @torch.no_grad()
     def spoof_score(self, x):
         """Skor spoof per gambar, 0 = live, 1 = spoof. Dipakai demo webcam."""
-        depth = self.forward(x)
-        return 1.0 - depth.mean(dim=(1, 2, 3))
+        return depth_to_spoof_score(self.forward(x))
 
 
 # ==============================================================================
@@ -204,15 +223,16 @@ class ContrastDepthLoss(nn.Module):
 
     def forward(self, pred, gt):
         """Mengembalikan loss per-sample, shape (B,)."""
-        cp = F.conv2d(pred, self.kernels, padding=1)
-        cg = F.conv2d(gt, self.kernels, padding=1)
+        cp = F.conv2d(pred, self.kernels, padding=0)
+        cg = F.conv2d(gt, self.kernels, padding=0)
         return ((cp - cg) ** 2).mean(dim=(1, 2, 3))
 
 
 def make_depth_labels(lbl, size=DEPTH_SIZE):
-    """lbl: (B,) 0=live, 1=spoof -> peta depth (B,1,size,size). live=1, spoof=0."""
-    live = (1.0 - lbl.float()).view(-1, 1, 1, 1)
-    return live.expand(-1, 1, size, size).contiguous()
+    """lbl: (B,) 0=live, 1=spoof -> peta depth (B,1,size,size).
+    live (0) = kubah Gaussian, spoof (1) = 0.0 datar."""
+    live = (lbl == 0).float().view(-1, 1, 1, 1)
+    return get_live_mask(size, lbl.device) * live
 
 
 # ==============================================================================
@@ -221,6 +241,10 @@ def make_depth_labels(lbl, size=DEPTH_SIZE):
 def compute_eer(labels, scores):
     """labels: 1=spoof. scores: skor spoof. Return (eer, threshold)."""
     if len(np.unique(labels)) < 2:
+        return 1.0, 0.5
+    # Skor nyaris konstan (model belum belajar / kolaps) membuat roc_curve
+    # mengembalikan EER 0.00% palsu, dan itu mengunci checkpoint di epoch awal.
+    if float(np.ptp(scores)) < 1e-3:
         return 1.0, 0.5
     fpr, tpr, thr = roc_curve(labels, scores)
     fnr = 1 - tpr
@@ -316,7 +340,11 @@ def main():
             pred = pred.float()
             mse = ((pred - gt) ** 2).mean(dim=(1, 2, 3))
             cdl = cdl_fn(pred, gt)
-            loss = ((mse + cdl_weight * cdl) * sample_w).mean()
+            # BCE pada skor spoof global, memakai logit agar gradient tidak mati
+            ratio = pred.mean(dim=(1, 2, 3)) / TARGET_LIVE_MEAN
+            logit = 10.0 * (0.5 - ratio)
+            bce = F.binary_cross_entropy_with_logits(logit, lbl.float(), reduction="none")
+            loss = ((mse + cdl_weight * cdl + 0.5 * bce) * sample_w).mean()
 
             scaler.scale(loss).backward()
             scaler.step(optimizer)
@@ -334,7 +362,7 @@ def main():
             labels.append(lbl.numpy())
         return np.concatenate(labels), np.concatenate(scores)
 
-    best_key = (float("inf"), 0.0)  # (EER, -AUC)
+    best_key = (1.0, 0.0)  # (EER, -AUC); EER degenerate = 1.0 -> tidak pernah terpilih
     best_path = os.path.join(str(BASE_DIR), "best_cdcnpp_model.pth")
     history = []
 
@@ -361,6 +389,7 @@ def main():
                 "theta": theta,
                 "img_size": IMG_SIZE,
                 "epoch": ep,
+                "target_live_mean": TARGET_LIVE_MEAN,
             }, best_path)
             logging.info(f"  --> Checkpoint terbaik disimpan: {os.path.basename(best_path)}")
 
@@ -385,6 +414,7 @@ def main():
         logging.warning(f"Gagal membuat grafik: {e}")
 
     # ---------------- Evaluasi test dengan threshold dari validasi ----------------
+    test_summary = None
     if test_loader is not None and len(test_set) > 0 and os.path.exists(best_path):
         ckpt = torch.load(best_path, map_location=device)
         model.load_state_dict(ckpt["state_dict"])
@@ -392,11 +422,57 @@ def main():
         t_labels, t_scores = collect_scores(test_loader)
         apcer, bpcer, acer, acc = spoof_metrics(t_labels, t_scores, thr)
         auc = roc_auc_score(t_labels, t_scores) if len(np.unique(t_labels)) > 1 else float("nan")
+        test_summary = {"epoch": ckpt["epoch"], "threshold": thr, "apcer": apcer,
+                        "bpcer": bpcer, "acer": acer, "acc": acc, "auc": auc}
         logging.info("=" * 60)
         logging.info(f"TEST (threshold dari val = {thr:.3f}, epoch terbaik {ckpt['epoch']})")
         logging.info(f"APCER {apcer*100:.2f}% | BPCER {bpcer*100:.2f}% | "
                      f"ACER {acer*100:.2f}% | Acc {acc:.2f}% | AUC {auc:.4f}")
         logging.info("=" * 60)
+
+    # ---------------- Simpan salinan model + laporan training ----------------
+    saved_dir = os.path.join(str(BASE_DIR), "saved_model")
+    os.makedirs(saved_dir, exist_ok=True)
+    if os.path.exists(best_path):
+        shutil.copy2(best_path, os.path.join(saved_dir, "best_model.pth"))
+
+    lines = [
+        "LAPORAN TRAINING CDCN++ (Face Anti-Spoofing)",
+        "=" * 60,
+        f"Tanggal        : {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+        f"Device         : {device}",
+        f"Epochs         : {epochs} | Batch size: {batch_size} | LR: {lr}",
+        f"CDL weight     : {cdl_weight} | Class weights: live={w_live}, spoof={w_spoof}",
+        f"Target live mean (depth): {TARGET_LIVE_MEAN:.4f}",
+        f"Data train     : {len(train_set)}",
+        f"Data val       : {len(val_set)}",
+        f"Data test      : {len(test_set) if test_set else 0}",
+        "",
+        "Tabel per epoch:",
+        f"{'Epoch':>5} {'Loss':>10} {'EER(%)':>8} {'AUC':>8} {'ACER(%)':>8} {'Thr':>6}",
+        "-" * 60,
+    ]
+    for h in history:
+        lines.append(f"{h['epoch']:>5} {h['train_loss']:>10.4f} {h['val_eer']*100:>8.2f} "
+                     f"{h['val_auc']:>8.4f} {h['val_acer']*100:>8.2f} {h['threshold']:>6.3f}")
+    lines.append("")
+    if test_summary:
+        lines += [
+            "Metrik TEST (epoch terbaik):",
+            f"  Epoch terbaik : {test_summary['epoch']}",
+            f"  Threshold     : {test_summary['threshold']:.3f}",
+            f"  APCER         : {test_summary['apcer']*100:.2f}%",
+            f"  BPCER         : {test_summary['bpcer']*100:.2f}%",
+            f"  ACER          : {test_summary['acer']*100:.2f}%",
+            f"  Accuracy      : {test_summary['acc']:.2f}%",
+            f"  AUC           : {test_summary['auc']:.4f}",
+        ]
+    else:
+        lines.append("Metrik TEST: tidak tersedia (folder test kosong / checkpoint tidak ada).")
+
+    with open(os.path.join(saved_dir, "training_report.txt"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+    logging.info(f"Laporan training disimpan: {os.path.join(saved_dir, 'training_report.txt')}")
 
 
 if __name__ == "__main__":
