@@ -1,6 +1,9 @@
 ﻿venv/
+.venv/
 raw_videos/
 processed_frames/
+processed_frames_lama/
+model_lama/
 saved_model/
 demo_results/
 __pycache__/

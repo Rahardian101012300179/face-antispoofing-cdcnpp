@@ -18,7 +18,7 @@ BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from train_cdcnpp import CDCNpp
+from train_cdcnpp import CDCNpp, get_live_mask
 from preprocessing.utils import load_cfg
 
 def main():
@@ -47,6 +47,12 @@ def main():
     score_scale = float(ckpt.get("target_live_mean", 1.0))
     if "target_live_mean" not in ckpt:
         print("[WARNING] checkpoint lama: skor dihitung dalam skala 1 - depth.mean()")
+
+    # Skor alternatif dari area tengah depth map 32x32, dinormalisasi dengan
+    # rata-rata target kubah Gaussian di area yang sama.
+    CENTER = (slice(8, 24), slice(8, 24))
+    center_scale = float(get_live_mask()[0, 0][CENTER[0], CENTER[1]].mean())
+    print(f"[INFO] Skala target area tengah depth[8:24,8:24] = {center_scale:.4f}")
     print(f"[INFO] Berhasil memuat model: {model_path.name} (threshold val = {threshold:.3f})")
 
     # Folder output laporan demo
@@ -79,6 +85,7 @@ def main():
 
     # Buffer smoothing untuk meredam fluktuasi noise per-frame
     history_scores = deque(maxlen=10)
+    history_scores_center = deque(maxlen=10)   # smoothing skor area tengah (tampilan saja)
 
     # Statistik sesi
     session_start = time.time()
@@ -144,6 +151,7 @@ def main():
             crop = frame[y1:y2, x1:x2]
             if crop.size == 0 or (x2 - x1 < 20) or (y2 - y1 < 20):
                 history_scores.clear()
+                history_scores_center.clear()
             else:
                 # Konversi crop ke tensor PyTorch
                 crop_rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
@@ -155,10 +163,15 @@ def main():
                     depth_map = model(input_tensor)
                     raw_spoof_prob = float(np.clip(1.0 - depth_map.mean().item() / score_scale, 0.0, 1.0))
                     depth_mean = depth_map.mean().item()
+                    # Skor alternatif: hanya area tengah depth map (16x16 dari 32x32)
+                    center_mean = depth_map[:, :, CENTER[0], CENTER[1]].mean().item()
+                    raw_spoof_center = float(np.clip(1.0 - center_mean / center_scale, 0.0, 1.0))
 
                 # Temporal smoothing (rata-rata bergerak 10 frame terakhir)
                 history_scores.append(raw_spoof_prob)
                 smooth_spoof_prob = sum(history_scores) / len(history_scores)
+                history_scores_center.append(raw_spoof_center)
+                smooth_spoof_center = sum(history_scores_center) / len(history_scores_center)
 
                 # Tentukan status berdasarkan threshold
                 if smooth_spoof_prob > threshold:
@@ -178,6 +191,7 @@ def main():
 
                 text = f"{label} ({conf:.1f}%)"
                 debug_text = (f"Raw: {raw_spoof_prob:.2f} | Avg: {smooth_spoof_prob:.2f} | "
+                              f"Ctr: {raw_spoof_center:.2f} | CtrAvg: {smooth_spoof_center:.2f} | "
                               f"Depth: {depth_mean:.2f} | Thr: {threshold:.2f}")
 
                 # Gambar kotak bounding box
