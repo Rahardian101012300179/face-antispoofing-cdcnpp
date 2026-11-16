@@ -256,7 +256,7 @@ def compute_eer(labels, scores):
 
 
 def spoof_metrics(labels, scores, thr):
-    pred = (scores > thr).astype(int)
+    pred = (scores >= thr).astype(int)
     n_spoof = max(1, (labels == 1).sum())
     n_live = max(1, (labels == 0).sum())
     apcer = ((pred == 0) & (labels == 1)).sum() / n_spoof  # spoof lolos jadi live
@@ -362,8 +362,10 @@ def main():
             labels.append(lbl.numpy())
         return np.concatenate(labels), np.concatenate(scores)
 
-    best_key = (1.0, 0.0)  # (EER, -AUC); EER degenerate = 1.0 -> tidak pernah terpilih
+    best_key = (float("inf"), 0.0, float("inf"))  # (EER, -AUC, train_loss)
     best_path = os.path.join(str(BASE_DIR), "best_cdcnpp_model.pth")
+    if os.path.exists(best_path):
+        os.remove(best_path)  # agar evaluasi test tidak memuat checkpoint lama
     history = []
 
     for ep in range(1, epochs + 1):
@@ -375,13 +377,19 @@ def main():
         auc = roc_auc_score(v_labels, v_scores) if len(np.unique(v_labels)) > 1 else 0.0
         apcer, bpcer, acer, acc = spoof_metrics(v_labels, v_scores, thr)
 
+        live_scores = v_scores[v_labels == 0]
+        spoof_scores = v_scores[v_labels == 1]
+        live_mean = float(live_scores.mean()) if live_scores.size else float("nan")
+        spoof_mean = float(spoof_scores.mean()) if spoof_scores.size else float("nan")
+
         logging.info(f"Epoch {ep:02d} | loss {tr_loss:.4f} | val EER {eer*100:.2f}% "
-                     f"AUC {auc:.4f} | ACER {acer*100:.2f}% | thr {thr:.3f}")
+                     f"AUC {auc:.4f} | ACER {acer*100:.2f}% | thr {thr:.3f} "
+                     f"| skor live {live_mean:.3f} spoof {spoof_mean:.3f}")
         history.append({"epoch": ep, "train_loss": tr_loss, "val_eer": eer,
                         "val_auc": auc, "val_acer": acer, "threshold": thr})
 
-        key = (eer, -auc)
-        if key < best_key:
+        key = (eer, -auc, tr_loss)
+        if eer < 1.0 and key < best_key:
             best_key = key
             torch.save({
                 "state_dict": model.state_dict(),
