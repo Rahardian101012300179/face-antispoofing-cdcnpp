@@ -9,3 +9,6 @@ demo_results/
 __pycache__/
 *.pth
 *.pt
+*.onnx
+CDCN REFERENCE/
+requirements_lama.txt
