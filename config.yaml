@@ -4,6 +4,7 @@ raw_videos_dir: "raw_videos"
 # ---------------------- PRE‑PROCESSING ----------------------
 skip_frames: 3                 # ambil 1 frame per 3 frame
 margin_ratio: 0.20            # margin 20% di sekitar bounding box
+face_scale: 1.3               # skala crop persegi di sekitar wajah (harus sama saat train & demo)
 output_img_size: 256          # semua gambar di‑resize ke 256×256
 output_quality: 95            # JPG quality 0‑100
 output_dir: "processed_frames"

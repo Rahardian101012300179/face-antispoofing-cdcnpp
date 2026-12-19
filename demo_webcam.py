@@ -19,11 +19,11 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 from train_cdcnpp import CDCNpp, get_live_mask
-from preprocessing.utils import load_cfg
+from preprocessing.utils import load_cfg, select_largest_detection, crop_face_square
 
 def main():
     cfg = load_cfg()
-    margin_ratio = cfg.get("margin_ratio", 0.20)
+    face_scale = cfg.get("face_scale", 1.3)
     img_sz = cfg.get("output_img_size", 256)
 
     # 1. Menyiapkan Device & Model
@@ -126,29 +126,13 @@ def main():
         results = face_detector.process(rgb_frame)
 
         # Ambil hanya 1 wajah terbesar (luas bbox terbesar)
-        best_det, best_area = None, 0.0
-        if results.detections:
-            for det in results.detections:
-                bb = det.location_data.relative_bounding_box
-                area = (bb.width * w) * (bb.height * h)
-                if area > best_area:
-                    best_area, best_det = area, det
+        best_det = select_largest_detection(results.detections, w, h)
 
         if best_det is not None:
             bbox = best_det.location_data.relative_bounding_box
-            bx, by = bbox.xmin * w, bbox.ymin * h
-            bw, bh = bbox.width * w, bbox.height * h
 
-            x1 = int(bx - margin_ratio * w)
-            y1 = int(by - margin_ratio * h)
-            x2 = int(bx + bw + margin_ratio * w)
-            y2 = int(by + bh + margin_ratio * h)
-
-            # Pastikan batas koordinat tidak melebihi frame
-            x1, y1 = max(x1, 0), max(y1, 0)
-            x2, y2 = min(x2, w), min(y2, h)
-
-            crop = frame[y1:y2, x1:x2]
+            # Crop persegi (rasio 1:1) dengan skala sama seperti preprocessing training
+            crop, (x1, y1, x2, y2) = crop_face_square(frame, bbox, scale=face_scale)
             if crop.size == 0 or (x2 - x1 < 20) or (y2 - y1 < 20):
                 history_scores.clear()
                 history_scores_center.clear()
@@ -222,6 +206,7 @@ def main():
         else:
             # Tidak ada wajah: kosongkan buffer agar skor tidak nyangkut
             history_scores.clear()
+            history_scores_center.clear()
 
         # Hitung dan Tampilkan FPS & Info Kontrol
         curr_time = time.time()
@@ -254,6 +239,7 @@ def main():
             print(f"[INFO] Threshold diturunkan menjadi: {threshold:.2f}")
         elif ch == "r":
             history_scores.clear()
+            history_scores_center.clear()
             count_live = count_spoof = 0
             score_sum, score_n = 0.0, 0
             session_start = time.time()

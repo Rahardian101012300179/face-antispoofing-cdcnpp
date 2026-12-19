@@ -7,7 +7,7 @@ from pathlib import Path
 
 # Memastikan modul lokal di folder preprocessing dapat diimpor
 sys.path.append(str(Path(__file__).resolve().parent))
-from utils import load_cfg, ensure_dir, tqdm_desc
+from utils import load_cfg, ensure_dir, tqdm_desc, select_largest_detection, crop_face_square
 
 cfg = load_cfg()
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -20,7 +20,7 @@ out_dir_cfg = Path(cfg.get("output_dir", "processed_frames"))
 OUT_ROOT = out_dir_cfg if out_dir_cfg.is_absolute() else (BASE_DIR / out_dir_cfg)
 
 SKIP = cfg.get("skip_frames", 10)
-MARGIN = cfg.get("margin_ratio", 0.20)
+FACE_SCALE = cfg.get("face_scale", 1.3)
 IMG_SZ = cfg.get("output_img_size", 256)
 QUALITY = cfg.get("output_quality", 95)
 
@@ -59,18 +59,16 @@ def process_video(video_path: Path, subj_id: str):
             frame_idx += 1
             continue
 
-        det = results.detections[0]
-        bbox = det.location_data.relative_bounding_box
         h, w, _ = frame.shape
-        x1 = int((bbox.xmin - MARGIN) * w)
-        y1 = int((bbox.ymin - MARGIN) * h)
-        x2 = int((bbox.xmin + bbox.width + MARGIN) * w)
-        y2 = int((bbox.ymin + bbox.height + MARGIN) * h)
+        det = select_largest_detection(results.detections, w, h)
+        if det is None:
+            logging.warning(f"No valid face box in {video_path.name} frame {frame_idx}")
+            frame_idx += 1
+            continue
 
-        x1, y1 = max(x1, 0), max(y1, 0)
-        x2, y2 = min(x2, w), min(y2, h)
+        bbox = det.location_data.relative_bounding_box
 
-        crop = frame[y1:y2, x1:x2]
+        crop, _ = crop_face_square(frame, bbox, scale=FACE_SCALE)
         if crop.size == 0:
             frame_idx += 1
             continue

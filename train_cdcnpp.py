@@ -75,12 +75,13 @@ MEAN = [0.485, 0.456, 0.406]
 STD = [0.229, 0.224, 0.225]
 
 train_transform = transforms.Compose([
-    transforms.Resize((IMG_SIZE, IMG_SIZE)),
+    transforms.RandomResizedCrop(IMG_SIZE, scale=(0.82, 1.0), ratio=(0.95, 1.05)),
     transforms.RandomHorizontalFlip(p=0.5),
     transforms.ColorJitter(brightness=0.35, contrast=0.35, saturation=0.2),
     transforms.RandomApply([transforms.GaussianBlur(kernel_size=3, sigma=(0.1, 1.2))], p=0.3),
     transforms.ToTensor(),
     transforms.Normalize(mean=MEAN, std=STD),
+    transforms.RandomErasing(p=0.5, scale=(0.02, 0.15), ratio=(0.3, 3.3)),
 ])
 
 val_transform = transforms.Compose([
@@ -146,34 +147,32 @@ class CDCNpp(nn.Module):
 
         self.stem = nn.Sequential(*cdc_bn_relu(3, 64, theta))
 
-        def make_block():
-            layers = (cdc_bn_relu(64, 128, theta)
-                      + cdc_bn_relu(128, 196, theta)
-                      + cdc_bn_relu(196, 128, theta)
-                      + [nn.MaxPool2d(kernel_size=3, stride=2, padding=1)])
-            return nn.Sequential(*layers)
+        self.block1 = nn.Sequential(
+            *(cdc_bn_relu(64, 128, theta)
+              + cdc_bn_relu(128, 204, theta)
+              + cdc_bn_relu(204, 128, theta)
+              + [nn.MaxPool2d(kernel_size=3, stride=2, padding=1)]))
 
-        # Block pertama menerima 64 channel dari stem, block 2 dan 3 menerima 128
-        self.block1 = make_block()
         self.block2 = nn.Sequential(
-            *(cdc_bn_relu(128, 128, theta)
-              + cdc_bn_relu(128, 196, theta)
-              + cdc_bn_relu(196, 128, theta)
+            *(cdc_bn_relu(128, 153, theta)
+              + cdc_bn_relu(153, 128, theta)
+              + cdc_bn_relu(128, 179, theta)
+              + cdc_bn_relu(179, 128, theta)
               + [nn.MaxPool2d(3, 2, 1)]))
+
         self.block3 = nn.Sequential(
             *(cdc_bn_relu(128, 128, theta)
-              + cdc_bn_relu(128, 196, theta)
-              + cdc_bn_relu(196, 128, theta)
+              + cdc_bn_relu(128, 153, theta)
+              + cdc_bn_relu(153, 128, theta)
               + [nn.MaxPool2d(3, 2, 1)]))
 
         self.sam1 = SpatialAttention(7)
-        self.sam2 = SpatialAttention(7)
-        self.sam3 = SpatialAttention(7)
+        self.sam2 = SpatialAttention(5)
+        self.sam3 = SpatialAttention(3)
 
         self.head = nn.Sequential(
             *cdc_bn_relu(128 * 3, 128, theta),
-            *cdc_bn_relu(128, 64, theta),
-            nn.Conv2d(64, 1, 3, 1, 1, bias=False),
+            Conv2d_cd(128, 1, 3, 1, 1, theta=theta),
         )
 
     def _to_depth_size(self, x):
@@ -398,6 +397,8 @@ def main():
                 "img_size": IMG_SIZE,
                 "epoch": ep,
                 "target_live_mean": TARGET_LIVE_MEAN,
+                "arch": "cdcnpp_official",
+                "face_scale": cfg.get("face_scale", 1.3),
             }, best_path)
             logging.info(f"  --> Checkpoint terbaik disimpan: {os.path.basename(best_path)}")
 
