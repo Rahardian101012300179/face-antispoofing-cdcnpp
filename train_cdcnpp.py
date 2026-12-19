@@ -65,9 +65,22 @@ def get_live_mask(size=DEPTH_SIZE, device="cpu"):
 
 TARGET_LIVE_MEAN = float(get_live_mask().mean())
 
+# Area tengah depth map 32x32 yang dipakai sebagai skor keputusan.
+# Wajah live selalu mengisi tengah crop, sedangkan spoof (print/replay) memakai
+# crop yang lebih lebar sehingga tepi depth map lebih datar -> skor tengah lebih stabil.
+CENTER_SLICE = (slice(8, 24), slice(8, 24))
+TARGET_CENTER_MEAN = float(get_live_mask()[:, :, CENTER_SLICE[0], CENTER_SLICE[1]].mean())
 
-def depth_to_spoof_score(depth):
-    """0 = live, 1 = spoof. Dinormalisasi terhadap rata-rata target depth live."""
+
+def depth_to_spoof_score(depth, center_only=True):
+    """0 = live, 1 = spoof. Dinormalisasi terhadap rata-rata target depth live.
+
+    center_only=True  -> hanya area tengah 16x16 (dipakai demo & threshold validasi).
+    center_only=False -> seluruh depth map 32x32 (kompatibel skor lama).
+    """
+    if center_only:
+        m = depth[:, :, CENTER_SLICE[0], CENTER_SLICE[1]].mean(dim=(1, 2, 3))
+        return 1.0 - (m / TARGET_CENTER_MEAN).clamp(0.0, 1.0)
     return 1.0 - (depth.mean(dim=(1, 2, 3)) / TARGET_LIVE_MEAN).clamp(0.0, 1.0)
 
 
@@ -78,7 +91,6 @@ train_transform = transforms.Compose([
     transforms.RandomResizedCrop(IMG_SIZE, scale=(0.82, 1.0), ratio=(0.95, 1.05)),
     transforms.RandomHorizontalFlip(p=0.5),
     transforms.ColorJitter(brightness=0.35, contrast=0.35, saturation=0.2),
-    transforms.RandomApply([transforms.GaussianBlur(kernel_size=3, sigma=(0.1, 1.2))], p=0.3),
     transforms.ToTensor(),
     transforms.Normalize(mean=MEAN, std=STD),
     transforms.RandomErasing(p=0.5, scale=(0.02, 0.15), ratio=(0.3, 3.3)),
@@ -245,6 +257,12 @@ def compute_eer(labels, scores):
     # mengembalikan EER 0.00% palsu, dan itu mengunci checkpoint di epoch awal.
     if float(np.ptp(scores)) < 1e-3:
         return 1.0, 0.5
+    # Separasi sempurna: semua skor live di bawah semua skor spoof. roc_curve
+    # memilih titik ujung sehingga threshold-nya menempel di nilai spoof terendah.
+    live_s = scores[labels == 0]
+    spoof_s = scores[labels == 1]
+    if live_s.size > 0 and spoof_s.size > 0 and float(live_s.max()) < float(spoof_s.min()):
+        return 0.0, float((live_s.max() + spoof_s.min()) / 2.0)
     fpr, tpr, thr = roc_curve(labels, scores)
     fnr = 1 - tpr
     idx = int(np.nanargmin(np.abs(fnr - fpr)))
@@ -340,7 +358,7 @@ def main():
             mse = ((pred - gt) ** 2).mean(dim=(1, 2, 3))
             cdl = cdl_fn(pred, gt)
             # BCE pada skor spoof global, memakai logit agar gradient tidak mati
-            ratio = pred.mean(dim=(1, 2, 3)) / TARGET_LIVE_MEAN
+            ratio = pred[:, :, CENTER_SLICE[0], CENTER_SLICE[1]].mean(dim=(1, 2, 3)) / TARGET_CENTER_MEAN
             logit = 10.0 * (0.5 - ratio)
             bce = F.binary_cross_entropy_with_logits(logit, lbl.float(), reduction="none")
             loss = ((mse + cdl_weight * cdl + 0.5 * bce) * sample_w).mean()
@@ -399,6 +417,8 @@ def main():
                 "target_live_mean": TARGET_LIVE_MEAN,
                 "arch": "cdcnpp_official",
                 "face_scale": cfg.get("face_scale", 1.3),
+                "score_mode": "center_8_24",
+                "target_center_mean": TARGET_CENTER_MEAN,
             }, best_path)
             logging.info(f"  --> Checkpoint terbaik disimpan: {os.path.basename(best_path)}")
 

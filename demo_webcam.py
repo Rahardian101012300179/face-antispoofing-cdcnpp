@@ -52,6 +52,11 @@ def main():
     # rata-rata target kubah Gaussian di area yang sama.
     CENTER = (slice(8, 24), slice(8, 24))
     center_scale = float(get_live_mask()[0, 0][CENTER[0], CENTER[1]].mean())
+    # Checkpoint baru menyimpan target_center_mean; pakai itu agar skala selalu sinkron.
+    center_scale = float(ckpt.get("target_center_mean", center_scale))
+    if ckpt.get("score_mode") not in (None, "center_8_24"):
+        print(f"[WARNING] checkpoint memakai score_mode '{ckpt.get('score_mode')}' "
+              f"(demo memakai center_8_24)")
     print(f"[INFO] Skala target area tengah depth[8:24,8:24] = {center_scale:.4f}")
     print(f"[INFO] Berhasil memuat model: {model_path.name} (threshold val = {threshold:.3f})")
 
@@ -84,8 +89,8 @@ def main():
         return
 
     # Buffer smoothing untuk meredam fluktuasi noise per-frame
-    history_scores = deque(maxlen=10)
-    history_scores_center = deque(maxlen=10)   # smoothing skor area tengah (tampilan saja)
+    history_scores = deque(maxlen=3)
+    history_scores_center = deque(maxlen=3)   # smoothing skor area tengah (skor aktif)
 
     # Statistik sesi
     session_start = time.time()
@@ -97,6 +102,7 @@ def main():
     notify_text = ""
     notify_until = 0.0
     last_label, last_raw, last_depth = "NONE", 0.0, 0.0
+    last_smooth = 0.0
 
     print("=" * 65)
     print(" DEMO WEBCAM REAL-TIME FACE ANTI-SPOOFING (CDCN) ".center(65, "="))
@@ -151,31 +157,33 @@ def main():
                     center_mean = depth_map[:, :, CENTER[0], CENTER[1]].mean().item()
                     raw_spoof_center = float(np.clip(1.0 - center_mean / center_scale, 0.0, 1.0))
 
-                # Temporal smoothing (rata-rata bergerak 10 frame terakhir)
+                # Temporal smoothing (rata-rata bergerak 3 frame terakhir)
                 history_scores.append(raw_spoof_prob)
                 smooth_spoof_prob = sum(history_scores) / len(history_scores)
                 history_scores_center.append(raw_spoof_center)
                 smooth_spoof_center = sum(history_scores_center) / len(history_scores_center)
 
-                # Tentukan status berdasarkan threshold
-                if smooth_spoof_prob > threshold:
+                # Keputusan memakai skor area tengah (CtrAvg): paling stabil terhadap
+                # perbedaan crop live vs spoof, dan skalanya sinkron dengan threshold val.
+                if smooth_spoof_center > threshold:
                     label = "SPOOF"
-                    conf = 50.0 + 50.0 * ((smooth_spoof_prob - threshold) / max(1e-5, 1.0 - threshold))
+                    conf = 50.0 + 50.0 * ((smooth_spoof_center - threshold) / max(1e-5, 1.0 - threshold))
                     color = (0, 0, 255)  # Merah (BGR)
                     count_spoof += 1
                 else:
                     label = "LIVE"
-                    conf = 50.0 + 50.0 * ((threshold - smooth_spoof_prob) / max(1e-5, threshold))
+                    conf = 50.0 + 50.0 * ((threshold - smooth_spoof_center) / max(1e-5, threshold))
                     color = (0, 255, 0)  # Hijau (BGR)
                     count_live += 1
                 conf = float(np.clip(conf, 0.0, 100.0))
-                score_sum += smooth_spoof_prob
+                score_sum += smooth_spoof_center
                 score_n += 1
-                last_label, last_raw, last_depth = label, raw_spoof_prob, depth_mean
+                last_label, last_raw, last_depth = label, raw_spoof_center, depth_mean
+                last_smooth = smooth_spoof_center
 
                 text = f"{label} ({conf:.1f}%)"
                 debug_text = (f"Raw: {raw_spoof_prob:.2f} | Avg: {smooth_spoof_prob:.2f} | "
-                              f"Ctr: {raw_spoof_center:.2f} | CtrAvg: {smooth_spoof_center:.2f} | "
+                              f"Ctr: {raw_spoof_center:.2f} | CtrAvg*: {smooth_spoof_center:.2f} | "
                               f"Depth: {depth_mean:.2f} | Thr: {threshold:.2f}")
 
                 # Gambar kotak bounding box
@@ -256,7 +264,7 @@ def main():
                 csv.writer(f).writerow([
                     datetime.now().strftime("%Y-%m-%d %H:%M:%S"), cur_label,
                     f"{last_raw:.4f}",
-                    f"{(score_sum / score_n) if score_n else 0.0:.4f}",
+                    f"{last_smooth:.4f}",
                     f"{last_depth:.4f}", f"{threshold:.2f}", shot_path.name,
                 ])
             notify_text, notify_until = "Screenshot tersimpan!", time.time() + 2.0

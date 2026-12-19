@@ -1,8 +1,7 @@
 ﻿venv/
 .venv/
 raw_videos/
-processed_frames/
-processed_frames_lama/
+processed_frames*/
 model_lama/
 saved_model/
 demo_results/
@@ -12,3 +11,4 @@ __pycache__/
 *.onnx
 CDCN REFERENCE/
 requirements_lama.txt
+*.zip
