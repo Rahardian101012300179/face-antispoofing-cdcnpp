@@ -1,0 +1,29 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(raw_videos/**)",
+      "Read(processed_frames*/**)",
+      "Read(model_lama/**)",
+      "Read(venv/**)",
+      "Read(.venv/**)",
+      "Read(demo_results/**)",
+      "Read(CDCN REFERENCE/**)",
+      "Read(**/*.pth)",
+      "Read(**/*.onnx)",
+      "Read(**/*.zip)",
+      "Grep(raw_videos/**)",
+      "Grep(processed_frames*/**)",
+      "Grep(model_lama/**)",
+      "Grep(venv/**)",
+      "Grep(.venv/**)",
+      "Grep(demo_results/**)",
+      "Grep(CDCN REFERENCE/**)",
+      "Grep(**/*.pth)",
+      "Grep(**/*.onnx)",
+      "Grep(**/*.zip)",
+      "Bash(pip install*)",
+      "Bash(*pip* install*)",
+      "Bash(*pip uninstall*)"
+    ]
+  }
+}

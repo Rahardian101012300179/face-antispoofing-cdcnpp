@@ -10,5 +10,8 @@ __pycache__/
 *.pt
 *.onnx
 CDCN REFERENCE/
+reference/
+refs/
+.agents/
 requirements_lama.txt
 *.zip
