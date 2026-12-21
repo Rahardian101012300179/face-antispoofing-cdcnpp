@@ -2,19 +2,27 @@
 train_cdcnpp.py
 CDCN++ untuk Face Anti-Spoofing (Yu et al., CVPR 2020), versi PyTorch.
 
-Komponen:
-  - Central Difference Convolution (CDC)
-  - Multi-level feature fusion (3 level, digabung di resolusi depth map 32x32)
-  - Spatial Attention Module (SAM) pada tiap level  -> pembeda CDCN++ vs CDCN
-  - Output depth map 32x32
-  - Loss = MSE depth + Contrast Depth Loss (CDL)
-  - Pseudo-depth label: live = peta 1 (wajah), spoof = peta 0 (datar)
+Arsitektur `arch="cdcnpp_official"` (fixed, hasil pencarian NAS paper — NAS tidak
+diimplementasikan ulang di sini):
+  - Stem 3->64; block1 64/128/204/128; block2 128/153/128/179/128;
+    block3 128/128/153/128; head CDC 384->128 -> CDC 128->1.
+  - Central Difference Convolution (CDC) dengan `theta` dibaca dari `config.yaml`
+    (default 0.7).
+  - MAFM: fusi 3 level (SAM 7x7 / 5x5 / 3x3 -> upsample ke 32x32 -> concat) —
+    pembeda CDCN++ vs CDCN.
+  - Output depth map 32x32 (sigmoid).
 
-Catatan: bagian NAS (pencarian arsitektur) TIDAK diimplementasikan; arsitektur
-dibuat tetap (fixed) mengikuti backbone CDCN + SAM.
+Loss = MSE depth + Contrast Depth Loss (CDL, bobot `cdl_weight`, default 1.0)
+       + 0.5 * BCE pada skor spoof area tengah (logit), dengan bobot kelas
+       `class_weights` dari `config.yaml` (default [2.0, 1.0] = live, spoof).
+
+Pseudo-depth label: live = kubah Gaussian halus (tengah ~1.0, tepi ~0.3);
+spoof = peta 0 (datar).
 
 Label ImageFolder: live=0, spoof=1.
-Skor spoof = 1 - mean(depth map)  -> mendekati 1 berarti spoof.
+Skor spoof = 1 - (mean depth area tengah `center_8_24` / TARGET_CENTER_MEAN),
+0 = live, 1 = spoof (skor TINGGI = SPOOF). Selaras demo_webcam.py, inference/
+dan `score_mode` di checkpoint.
 """
 import os
 import sys

@@ -295,6 +295,36 @@ def test_pipeline_contract_with_models():
     assert res_bytes["status"] == res["status"], (res_bytes, res)
 
 
+def test_tau_env_override():
+    """DEFAULT_TAU_* mengikuti env TAU_LIVE/TAU_FACE; parameter None = pakai default env."""
+    import importlib
+    import inspect
+
+    from inference import pipeline as pl
+    old = {k: os.environ.get(k) for k in ("TAU_LIVE", "TAU_FACE")}
+    try:
+        if old["TAU_LIVE"] is None:
+            assert abs(pl.DEFAULT_TAU_LIVE - 0.44) < 1e-9, pl.DEFAULT_TAU_LIVE
+        if old["TAU_FACE"] is None:
+            assert abs(pl.DEFAULT_TAU_FACE - 0.40) < 1e-9, pl.DEFAULT_TAU_FACE
+        os.environ["TAU_LIVE"] = "0.61"
+        os.environ["TAU_FACE"] = "0.37"
+        importlib.reload(pl)
+        assert abs(pl.DEFAULT_TAU_LIVE - 0.61) < 1e-9, pl.DEFAULT_TAU_LIVE
+        assert abs(pl.DEFAULT_TAU_FACE - 0.37) < 1e-9, pl.DEFAULT_TAU_FACE
+        for meth in ("verify", "enroll_multi"):
+            p = inspect.signature(getattr(pl.BiometricPipeline, meth)).parameters
+            assert p["tau_live"].default is None, meth
+        assert inspect.signature(pl.BiometricPipeline.verify).parameters["tau_face"].default is None
+    finally:
+        for k, v in old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        importlib.reload(pl)
+
+
 def main():
     print(f"[INFO] python {sys.version.split()[0]} | root {ROOT}")
     check("import paket inference", test_import_package)
@@ -309,6 +339,7 @@ def main():
     check("kontrak pipeline + model ONNX", test_pipeline_contract_with_models)
     check("enroll_multi (konsisten/jauh/0/1 foto/spoof)", test_enroll_multi_contract)
     check("enroll_multi: set key sama dengan enroll", test_enroll_multi_key_set_matches_single)
+    check("override env TAU_LIVE/TAU_FACE", test_tau_env_override)
     print()
     if FAILS:
         print(f"[FAIL] {len(FAILS)} tes gagal: {', '.join(FAILS)}")

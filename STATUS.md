@@ -17,7 +17,7 @@ Branch aktif: `dev/cdcn-work`
 ## Terverifikasi
 - Eval offline: cosine **Genuine 0,9427** vs **Impostor 0,0061** (margin besar, terpisah); **Fail-Fast Spoof 90/90** ditolak walau cosine tinggi.
 - Demo webcam live: Genuine cosine 0,851 / Impostor 0,234 / Spoof HP 0,710; pernah lolos `spoof=0.224` di sudut 480p (liveness v1 masih bergantung sudut & pencahayaan).
-- Benchmark CPU (16 thread, intra_op=2): SCRFD 14,20 / ArcFace 7,30 / CDCN++ 589 ms; total mean 589 ms, P95 608 ms (~1,7 req/s), RAM ~247 MB/worker, bottleneck CDCN++ ~98%.
+- Benchmark CPU (host Intel Core i5-12500H 12 core/16 logical, intra_op=2, satu run): SCRFD 13,16 / ArcFace 7,33 / CDCN++ 563,26 ms; TOTAL gabungan mean 597,22 ms, P95 626,19 ms (~1,67 req/s), RAM ~247 MB/worker, bottleneck CDCN++ 96,5%. Selisih TOTAL vs jumlah tahap (583,75 ms) = overhead crop+align+glue, bukan beda model.
 - Dataset crop: 788 jpg (train 131/264, val 68/139, test 67/119), split per subjek tanpa leakage.
 
 ## 3 target berikutnya

@@ -21,7 +21,8 @@ BASE = Path(__file__).resolve().parent
 if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
 
-from train_cdcnpp import (CDCNpp, TARGET_LIVE_MEAN, val_transform,
+from train_cdcnpp import (CDCNpp, TARGET_LIVE_MEAN, TARGET_CENTER_MEAN,
+                          CENTER_SLICE, val_transform,
                           compute_eer, spoof_metrics)
 from preprocessing.utils import load_cfg
 
@@ -40,11 +41,18 @@ print(f"keys            : {sorted(ck.keys())}")
 print(f"epoch           : {ck.get('epoch')}")
 print(f"threshold ckpt  : {ck.get('threshold')}")
 print(f"target_live_mean: {ck.get('target_live_mean')}  (TLM modul={TARGET_LIVE_MEAN:.6f})")
+print(f"target_center_mean: {ck.get('target_center_mean')}  "
+      f"(TCM modul={TARGET_CENTER_MEAN:.6f})")
+print(f"score_mode      : {ck.get('score_mode')}  (demo/produksi = center_8_24)")
 thr_ck = min(0.95, max(0.10, float(ck.get("threshold", 0.65))))
-scale = float(ck.get("target_live_mean", 1.0))
+# Skala skor harus sama dengan skala saat threshold dihitung (center_8_24).
+CENTER_SCALE = float(ck.get("target_center_mean", TARGET_CENTER_MEAN))
+FULL_SCALE = float(ck.get("target_live_mean", TARGET_LIVE_MEAN))
+SCALE = CENTER_SCALE          # skala aktif untuk score()
 print(f"threshold dipakai demo : {thr_ck:.4f}")
-print(f"skala skor dipakai demo: {scale} "
-      f"({'1 - depth.mean()' if scale == 1.0 else '1 - depth.mean()/TLM'})")
+print(f"skala skor aktif       : {SCALE:.6f} "
+      f"(mode center_8_24: 1 - depth[8:24,8:24].mean()/TCM)")
+print(f"skala fallback full-map: {FULL_SCALE:.6f} (1 - depth.mean()/TLM)")
 
 model = CDCNpp(theta=ck["theta"])
 model.load_state_dict(ck["state_dict"])
@@ -58,15 +66,25 @@ def files_of(split, label):
                   if p.suffix.lower() in {".jpg", ".jpeg", ".png"})[:MAX_PER_CLASS]
 
 
-def score(paths):
-    """Skor spoof dalam skala checkpoint (sama dengan skala threshold)."""
+def score(paths, center_only=True):
+    """Skor spoof dalam skala checkpoint (sama dengan skala threshold).
+
+    center_only=True  -> mode `center_8_24`: 1 - depth[8:24,8:24].mean()/TCM,
+                         selaras train_cdcnpp.py, demo_webcam.py, dan `thr_ckpt`.
+    center_only=False -> fallback full-map: 1 - depth.mean()/TLM.
+    """
+    scale_ = SCALE if center_only else FULL_SCALE
     out = []
     with torch.no_grad():
         for i in range(0, len(paths), BATCH):
             t = torch.stack([val_transform(Image.open(p).convert("RGB"))
                              for p in paths[i:i + BATCH]])
             d = model(t)
-            out.append((1.0 - (d.mean(dim=(1, 2, 3)) / scale).clamp(0.0, 1.0)).numpy())
+            if center_only:
+                m = d[:, :, CENTER_SLICE[0], CENTER_SLICE[1]].mean(dim=(1, 2, 3))
+            else:
+                m = d.mean(dim=(1, 2, 3))
+            out.append((1.0 - (m / scale_).clamp(0.0, 1.0)).numpy())
     return np.concatenate(out) if out else np.array([])
 
 
@@ -93,7 +111,8 @@ for mode in ["eval", "train"]:
         with torch.no_grad():
             d = model(t)
         dm = d.mean().item()
-        s = float(np.clip(1.0 - dm / scale, 0.0, 1.0))
+        dc = d[:, :, CENTER_SLICE[0], CENTER_SLICE[1]].mean().item()
+        s = float(np.clip(1.0 - dc / SCALE, 0.0, 1.0))
         ds.append(dm); ss.append(s)
         print(f"  {name:<18} {dm:>11.6f} {s:>9.5f}")
     print(f"  -> delta depth={max(ds)-min(ds):.6f}  delta skor={max(ss)-min(ss):.6f}"
@@ -109,6 +128,7 @@ print("3. SKOR & METRIK PER KELAS  (label live=0, spoof=1)")
 print("=" * 74)
 store = {}
 print(f"{'split':<7} {'kelas':<6} {'n':>4} {'mean':>8} {'min':>8} {'max':>8} {'median':>8}")
+print(f"(skor mode center_8_24, dibagi TCM={SCALE:.6f}; bandingkan dengan thr_ckpt={thr_ck:.4f})")
 for split in ["train", "val", "test"]:
     for label in ["live", "spoof"]:
         f = files_of(split, label)

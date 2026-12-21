@@ -103,7 +103,7 @@ sehingga biaya CPU terbesar (CDCN++ ~98%) hanya dibayar bila kualitas & deteksi 
 
 | Key | Tipe | Keterangan |
 |---|---|---|
-| `status` | `str` | Salah satu kode di tabel §2.5 |
+| `status` | `str` | Salah satu kode di tabel §2.6 |
 | `num_faces` | `int` | Jumlah wajah terdeteksi (0, 1, atau N) |
 | `bbox_px` | `[x1,y1,x2,y2]` \| `None` | Bbox wajah dalam piksel (crop 1.3x, persegi 1:1) |
 | `embedding` | `list[float]` (512) \| `None` | L2-normalized, siap masuk kolom `real[]` |
@@ -116,7 +116,27 @@ sehingga biaya CPU terbesar (CDCN++ ~98%) hanya dibayar bila kualitas & deteksi 
 | `rec_model_version` | `str` | Selalu `buffalo_sc_w600k_mbf_v1` |
 | `liveness_model_version` | `str` | Selalu `cdcnpp_center8_24_v1` |
 
-### 2.5 Tabel kode status
+### 2.5 Asal & konfigurasi threshold (`tau_live`, `tau_face`)
+
+- `tau_live = 0.44` = **midpoint EER** baseline 4 subjek pada mode skor `center_8_24_v1`
+  (bukan angka bebas): skor spoof demo terukur 0,710 sedangkan wajah asli jauh di bawahnya.
+- `tau_face = 0.40` = **default konservatif** di celah impostor vs genuine demo live
+  (Impostor 0,234 vs Genuine 0,851). Angka ini akan **dikalibrasi ulang berbasis FAR/FRR**
+  setelah dataset 30 subjek siap (bersamaan dengan retrain `cdcnpp_center8_24_v2`).
+- **Override tanpa edit kode** — `inference/pipeline.py` membaca env saat impor
+  (stdlib `os`, tanpa PyYAML):
+
+  ```bash
+  TAU_LIVE=0.50 TAU_FACE=0.45 python -m uvicorn app:app   # atau set di .env server
+  ```
+
+  `os.getenv("TAU_LIVE", "0.44")` / `os.getenv("TAU_FACE", "0.40")` mengisi
+  `DEFAULT_TAU_LIVE` / `DEFAULT_TAU_FACE`; `verify()`/`enroll_multi()` juga menerima
+  `tau_live=None`/`tau_face=None` untuk memakai default env tersebut.
+- Demo resmi tim memakai `scripts/demo_pipeline_onnx.py` (SCRFD 500M + CDCN++ ONNX,
+  **tanpa MediaPipe**); `demo_webcam.py` berstatus `[LEGACY]` (PyTorch + MediaPipe).
+
+### 2.6 Tabel kode status
 
 | Status | HTTP yang disarankan | Arti | Aksi Frontend |
 |---|---|---|---|
@@ -130,7 +150,7 @@ sehingga biaya CPU terbesar (CDCN++ ~98%) hanya dibayar bila kualitas & deteksi 
 | `FACE_MISMATCH` | 403 | Wajah mirip tapi di bawah `tau_face` | Ulangi pencahayaan lebih baik |
 | `INCONSISTENT_IDENTITY` | 422 | Foto-foto pendaftaran bukan orang yang sama | Ulangi pendaftaran, foto orang yang sama |
 
-### 2.6 Contoh JSON respons
+### 2.7 Contoh JSON respons
 
 `enroll` sukses:
 
@@ -346,16 +366,23 @@ Ukuran model (isi `models/`, total **24,06 MiB** ≈ 24,1 MiB):
 | `models/buffalo_sc/w600k_mbf.onnx` | 12,99 MiB |
 | **Total** | **24,06 MiB** |
 
-Hasil terukur (CPU 16 thread, `intra_op_num_threads=2`, `inter_op_num_threads=1`):
+Hasil terukur (host: **Intel Core i5-12500H, 12 core / 16 logical**, 16 thread terdeteksi,
+`intra_op_num_threads=2`, `inter_op_num_threads=1`):
 
 | Tahap | mean | P95 |
 |---|---|---|
-| SCRFD `det_500m` (frame 1280x720) | 14,20 ms | 15,69 ms |
-| ArcFace `w600k_mbf` (112x112) | 7,30 ms | 7,50 ms |
-| CDCN++ `cdcnpp_folded` (256x256) | 589 ms | 608 ms |
-| **Total per-frame** | **589 ms** | **608 ms** |
+| SCRFD `det_500m` (frame 1280x720) | 13,16 ms | 13,84 ms |
+| ArcFace `w600k_mbf` (112x112) | 7,33 ms | 7,63 ms |
+| CDCN++ `cdcnpp_folded` (256x256) | 563,26 ms | 620,69 ms |
+| **Total per-frame** | **597,22 ms** | **626,19 ms** |
 
-- Throughput teoritis: **~1,7 req/s per 1 worker** (P95 ~1,6 req/s). Bottleneck: **CDCN++ ~98%** biaya.
+- Semua angka di tabel berasal dari SATU run `bench_onnx.py` (run #3, 16 thread,
+  `intra_op=2`). Jumlah mean per model = **583,75 ms**, sedangkan `TOTAL gabungan` =
+  **597,22 ms**: selisih **+13,5 ms (+2,3%)** adalah overhead tahap crop 1:1 + alignment
+  + glue Python yang hanya ada di jalur gabungan (per-model diukur standalone), bukan
+  perbedaan model. Jangan mencampur angka per-model run A dengan TOTAL run B — host
+  throttling membuat TOTAL bisa melompat (pernah terukur 1223 ms di run lain).
+- Throughput teoritis: **~1,67 req/s per 1 worker** (P95 ~1,60 req/s). Bottleneck: **CDCN++ ~96,5%** biaya.
 - RAM proses: **~247 MB per worker** (`246.936 KB` RSS terukur). Naik linear per worker.
 - Karena itu: 2 worker ≈ 494 MB hanya untuk model — **Render/Railway Free (512 MB RAM)
   berisiko OOM** saat worker kedua naik atau saat upload besar masuk. Opsi demo gratis yang

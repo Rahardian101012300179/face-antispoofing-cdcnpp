@@ -71,8 +71,9 @@ Jalur torch (training/verifikasi arsitektur) memakai venv terpisah `venv/`
 | Cosine Impostor (subjek beda) | mean **0,0061** |
 | EER | **~0,00%** (separasi sempurna pada data uji) |
 | Fail-Fast Spoof | **90/90** sampel spoof ditolak CDCN++ |
-| Latensi CPU (1 worker, batch 1) | mean **589,00 ms** / P95 **608,44 ms** (~1,70 req/s) |
-| RAM proses | **~247 MB** per worker (bottleneck: CDCN++ 98,3% biaya) |
+| Latensi CPU (1 worker, batch 1) | mean **597,22 ms** / P95 **626,19 ms** (~1,67 req/s) |
+| RAM proses | **~247 MB** per worker (bottleneck: CDCN++ 96,5% biaya) |
+| Host benchmark | **Intel Core i5-12500H, 12 core / 16 logical** |
 | Ukuran 3 file ONNX | **24,06 MiB** |
 
 **Demo webcam live** (satu subjek, pencahayaan ruangan, `scripts/demo_pipeline_onnx.py`):

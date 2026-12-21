@@ -35,8 +35,9 @@ INCONSISTENT_IDENTITY = "INCONSISTENT_IDENTITY"
 DEFAULT_MIN_RES_MIN_SIDE = 480
 DEFAULT_MIN_RES_MAX_SIDE = 640
 DEFAULT_MIN_FACE_RATIO = 0.18
-DEFAULT_TAU_LIVE = 0.44
-DEFAULT_TAU_FACE = 0.40
+# Threshold bisa di-override Backend lewat .env TANPA edit kode (stdlib os, tanpa PyYAML).
+DEFAULT_TAU_LIVE = float(os.getenv("TAU_LIVE", "0.44"))
+DEFAULT_TAU_FACE = float(os.getenv("TAU_FACE", "0.40"))
 DEFAULT_MIN_CONSISTENCY = 0.45
 DEFAULT_FACE_SCALE = 1.3
 
@@ -148,17 +149,20 @@ class BiometricPipeline:
         return self._result(OK, 1, bbox_px, embedding=[float(v) for v in emb],
                             timing_ms=self._ms(t0))
 
-    def enroll_multi(self, images, tau_live: float = DEFAULT_TAU_LIVE,
+    def enroll_multi(self, images, tau_live: float | None = None,
                      min_consistency: float = DEFAULT_MIN_CONSISTENCY,
                      check_liveness: bool = True, enforce_resolution: bool = True,
                      min_face_ratio: float = DEFAULT_MIN_FACE_RATIO) -> dict:
         """Pendaftaran multi-foto (mis. 3 foto dari web) -> satu centroid embedding 512-D.
+
+        `tau_live` = None -> pakai default env (`TAU_LIVE`).
 
         Tiap foto divalidasi (resolusi -> tepat 1 wajah -> FACE_TOO_FAR -> liveness bila
         check_liveness). Bila ada pasangan foto dengan cosine < min_consistency ->
         INCONSISTENT_IDENTITY. Sukses: centroid dirata-rata lalu L2-normalize ulang.
         `failed_index` = indeks foto yang menggagalkan proses (None bila sukses).
         """
+        tau_live = DEFAULT_TAU_LIVE if tau_live is None else tau_live
         t0 = time.perf_counter()
         if images is None or len(images) == 0:
             return self._result(NO_FACE, 0, None, timing_ms=self._ms(t0))
@@ -211,15 +215,19 @@ class BiometricPipeline:
                             spoof_score=max_spoof, timing_ms=self._ms(t0),
                             min_pair_cosine=min_pair, max_spoof_score=max_spoof)
 
-    def verify(self, img_or_bytes, ref_embedding, tau_live: float = DEFAULT_TAU_LIVE,
-               tau_face: float = DEFAULT_TAU_FACE, audit_mode: bool = False,
+    def verify(self, img_or_bytes, ref_embedding, tau_live: float | None = None,
+               tau_face: float | None = None, audit_mode: bool = False,
                enforce_resolution: bool = True,
                min_face_ratio: float = DEFAULT_MIN_FACE_RATIO) -> dict:
         """Verifikasi fail-fast: kualitas -> deteksi -> liveness -> pencocokan.
 
+        `tau_live`/`tau_face` = None -> pakai default env (`TAU_LIVE`/`TAU_FACE`).
+
         audit_mode=True hanya melonggarkan blokir liveness untuk pengukuran
         (spoof_score & cosine_sim tetap dilaporkan); keputusan tetap fail-fast.
         """
+        tau_live = DEFAULT_TAU_LIVE if tau_live is None else tau_live
+        tau_face = DEFAULT_TAU_FACE if tau_face is None else tau_face
         t0 = time.perf_counter()
         img = decode_frame(img_or_bytes)
         if img is None:

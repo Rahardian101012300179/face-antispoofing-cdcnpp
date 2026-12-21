@@ -1,3 +1,7 @@
+"""[LEGACY] demo_webcam.py - demo liveness PyTorch + MediaPipe (jalur lama, tetap
+dipakai untuk uji coba lokal/CDCN++). Inferensi PRODUKSI memakai ONNX:
+scripts/demo_pipeline_onnx.py + SCRFD 500M (det_500m.onnx) via inference/.
+"""
 import cv2
 import time
 import os

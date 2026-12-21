@@ -25,4 +25,5 @@ lr: 0.0001                    # learning rate Adam
 batch_size: 16
 num_workers: 0                # 0 disarankan untuk Windows agar menghindari multiprocessing issue
 class_weights: [2.0, 1.0]     # (live, spoof) – rasio bobot kelas
+theta: 0.7                    # koefisien CDC (Conv2d_cd) – dipakai CDCNpp(theta=...) saat train
 log_level: "INFO"
