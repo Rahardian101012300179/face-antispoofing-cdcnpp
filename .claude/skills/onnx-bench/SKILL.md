@@ -23,6 +23,10 @@ Pakai saat menguji `export_onnx.py`, mengukur latensi, atau menyiapkan model ser
    menyembunyikan latensi per-frame yang lambat.
 3. Laporkan mean DAN P95 dalam ms (syarat S-03), plus info CPU/thread dan jumlah warmup/iterasi.
    Rata-rata saja tidak cukup.
+4. Frame sintetis 1280x720 TIDAK memicu SCRFD (sketsa/derau ditolak), jadi angka gabungan
+   per-frame memakai bbox+kps sintetis baku; sebutkan ini di output dan cek silang dengan
+   penjumlahan mean per model. Di CPU 16-thread/intra_op=2, CDCN++ ~98% biaya (SCRFD ~14 ms,
+   ArcFace ~7 ms) — jangan jadikan angka gabungan sebagai klaim throughput produksi.
 
 ## Larangan
 - Jangan klaim paritas dari model yang outputnya mentok 0/1.

@@ -1,5 +1,6 @@
 ﻿venv/
 .venv/
+venv_infer/
 raw_videos/
 processed_frames*/
 model_lama/

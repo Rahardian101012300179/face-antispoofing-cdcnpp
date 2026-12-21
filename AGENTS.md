@@ -4,7 +4,7 @@ Face anti-spoofing (CDCN++) untuk Tugas Akhir. Baca ini sebelum menyentuh kode.
 
 ## 1. Lingkungan
 - Jalankan SEMUA skrip Python proyek dengan `venv\Scripts\python.exe` (PyTorch CPU, MediaPipe 0.10.14, NumPy<2).
-- Venv ini RAPUH. DILARANG `pip install`/`uninstall` di dalamnya. Paket tambahan (onnx, onnxruntime, insightface, fastapi) HARUS masuk env terpisah: `venv_infer` atau Docker `python:3.11-slim`.
+- Venv ini RAPUH. DILARANG `pip install`/`uninstall` di dalamnya. Paket tambahan masuk env terpisah `venv_infer` (Python 3.12, `onnxruntime` + `opencv-python` + `numpy`, tanpa Docker); pin versinya di `requirements.infer.txt`.
 - Import `mediapipe` pertama kali di Windows makan 1-2 menit; jangan anggap proses hang.
 
 ## 2. Invarian model (JANGAN diubah tanpa alasan tertulis)
@@ -19,7 +19,7 @@ Face anti-spoofing (CDCN++) untuk Tugas Akhir. Baca ini sebelum menyentuh kode.
 ## 3. Kontrak ArcFace & Detektor Server (`buffalo_sc`)
 Referensi: `reference/insightface/` (`retinaface.py`, `face_align.py`, `arcface_onnx.py`). Ini acuan perilaku, BUKAN dependensi.
 - Runtime server HANYA `onnxruntime`, `opencv-python-headless`, `numpy`. DILARANG `insightface`, `onnx`, atau `skimage` di jalur inferensi (berat/gagal deploy). Ganti `.clamp()` -> `np.clip()`.
-- Detektor `det_500m.onnx` (SCRFD 500M, 9 output, `use_kps=True`): input BGR (`swapRB=True`), normalisasi `(img-127.5)/128.0`, `CPUExecutionProvider`, ambil `max_num=1` wajah terluas -> bbox (umpan `crop_face_square` 1.3 CDCN++) + 5 keypoints (umpan alignment).
+- Detektor `det_500m.onnx` (SCRFD 500M, 9 output, `use_kps=True`): input BGR (`swapRB=True`), normalisasi `(img-127.5)/128.0`, `CPUExecutionProvider`, ambil `max_num=0` (SEMUA wajah) -> bbox (umpan `crop_face_square` 1.3 CDCN++) + 5 keypoints (umpan alignment). `max_num=0` wajib: pipeline butuh hitung jumlah wajah untuk menolak `NO_FACE`/`MULTIPLE_FACES`.
 - Alignment `112x112`: `arcface_dst` + Umeyama pure NumPy (tanpa `skimage`) -> `cv2.warpAffine`.
 - Recognition `w600k_mbf.onnx`: input aligned `112x112` BGR (`swapRB=True`), normalisasi `(img-127.5)/127.5`, output vektor `512-D float32` WAJIB di-L2-normalize agar `cosine = dot(e1, e2)`.
 
@@ -34,7 +34,7 @@ Referensi: `reference/insightface/` (`retinaface.py`, `face_align.py`, `arcface_
 - JANGAN `git add`/commit `*.pth`, `*.onnx`, `*.zip`, atau skrip tes sementara. Cek `git status -s` sebelum commit.
 
 ## 6. Protokol kerja
-1. Setelah SETIAP edit kode, jalankan `venv\Scripts\python.exe tests/verify_pipeline.py`. Exit code != 0 = pekerjaan belum selesai.
+1. Setelah SETIAP edit kode, jalankan `venv\Scripts\python.exe tests/verify_pipeline.py`; untuk kode `inference/`, juga `venv_infer\Scripts\python.exe tests/verify_inference.py`. Exit code != 0 = pekerjaan belum selesai.
 2. Ikuti 3 skill di `.claude/skills/` saat tugasnya cocok: `plan-before-edit`, `verify-and-report`, `onnx-bench`.
 3. Edit yang menyentuh lebih dari 2 file: tulis rencana maksimal 6 baris lebih dulu (file, kontrak I/O, cara tes), tunggu konfirmasi.
 4. Lapor ringkas: `git diff --stat` + hasil tes. Tanpa narasi proses.

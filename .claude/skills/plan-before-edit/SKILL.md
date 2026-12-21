@@ -15,7 +15,8 @@ dan pipeline ekspor ONNX.
    - kontrak I/O yang berubah (nama fungsi, bentuk tensor, key checkpoint, format respons JSON),
    - cara membuktikannya (`tests/verify_pipeline.py` atau tes inferensi ONNX).
 2. Tunggu "oke" dari pengguna. Jangan menulis kode sebelum ada konfirmasi.
-3. Setelah disetujui, edit, lalu jalankan `venv\Scripts\python.exe tests/verify_pipeline.py`.
+3. Setelah disetujui, edit, lalu jalankan `venv\Scripts\python.exe tests/verify_pipeline.py`
+   (kode torch) dan `venv_infer\Scripts\python.exe tests/verify_inference.py` (kode ONNX).
 4. Jika hasil tes menyimpang dari rencana, laporkan penyimpangannya sebelum lanjut.
 
 ## Larangan

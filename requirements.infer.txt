@@ -1,0 +1,5 @@
+# Dependensi VPS Backend (inferensi ONNX, RAM-only) — Python 3.12, tanpa Docker.
+# Pin versi sesuai env `venv_infer` yang terverifikasi (benchmark CPU di scripts/bench_onnx.py).
+onnxruntime==1.32.0
+opencv-python-headless==4.13.0.92
+numpy==2.5.5
