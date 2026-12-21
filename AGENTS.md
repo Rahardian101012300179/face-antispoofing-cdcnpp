@@ -22,6 +22,7 @@ Referensi: `reference/insightface/` (`retinaface.py`, `face_align.py`, `arcface_
 - Detektor `det_500m.onnx` (SCRFD 500M, 9 output, `use_kps=True`): input BGR (`swapRB=True`), normalisasi `(img-127.5)/128.0`, `CPUExecutionProvider`, ambil `max_num=0` (SEMUA wajah) -> bbox (umpan `crop_face_square` 1.3 CDCN++) + 5 keypoints (umpan alignment). `max_num=0` wajib: pipeline butuh hitung jumlah wajah untuk menolak `NO_FACE`/`MULTIPLE_FACES`.
 - Alignment `112x112`: `arcface_dst` + Umeyama pure NumPy (tanpa `skimage`) -> `cv2.warpAffine`.
 - Recognition `w600k_mbf.onnx`: input aligned `112x112` BGR (`swapRB=True`), normalisasi `(img-127.5)/127.5`, output vektor `512-D float32` WAJIB di-L2-normalize agar `cosine = dot(e1, e2)`.
+- Output pipeline WAJIB menyertakan `rec_model_version` (`buffalo_sc_w600k_mbf_v1`) & `liveness_model_version` (`cdcnpp_center8_24_v1`) di setiap respons; pendaftaran 3 foto memakai `enroll_multi()` (konsistensi antar foto >= 0.45).
 
 ## 4. Aturan sistem CD-3
 - RAM-only: citra mentah TIDAK boleh ditulis ke disk/DB (B-02, S-10). Hanya skor/label yang boleh dipersist.

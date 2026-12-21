@@ -13,11 +13,11 @@ Versi kontrak saat ini:
 Kedua field versi ini SELALU ikut di setiap dict respons (`enroll`, `enroll_multi`,
 `verify`). Simpan di Supabase bersama embedding supaya upgrade model bisa dilacak.
 
-## 1. Flow kerja end-to-end
+## 1. Arsitektur & Flow End-to-End
 
 ```mermaid
 flowchart TD
-    A["Frontend: getUserMedia 1280x720<br/>tanpa resize, JPEG quality 0.92, <= 2 MB"] -->|POST /verify multipart| B
+    A["Frontend: getUserMedia 1280x720<br/>tanpa resize, canvas.toBlob(image/jpeg, 0.92), <= 2 MB"] -->|POST /verify multipart| B
     B["Backend: cek Geofence (PostGIS)<br/>ST_Contains(area_kerja, titik_user)"] -->|di luar area| B2["Tolak: OUT_OF_GEOFENCE"]
     B -->|di dalam area| C["BiometricPipeline (RAM-only)<br/>bytes -> cv2.imdecode, tanpa tulis disk"]
     C --> D{"Fail-Fast berurutan"}
@@ -337,6 +337,15 @@ venv_infer/Scripts/python.exe scripts/bench_onnx.py            # warmup 10x, 50 
 venv_infer/Scripts/python.exe scripts/eval_arcface_cdcn.py --data-dir <folder live/spoof>
 ```
 
+Ukuran model (isi `models/`, total **24,06 MiB** ≈ 24,1 MiB):
+
+| File | Ukuran |
+|---|---|
+| `models/cdcnpp_folded.onnx` | 8,67 MiB |
+| `models/buffalo_sc/det_500m.onnx` | 2,41 MiB |
+| `models/buffalo_sc/w600k_mbf.onnx` | 12,99 MiB |
+| **Total** | **24,06 MiB** |
+
 Hasil terukur (CPU 16 thread, `intra_op_num_threads=2`, `inter_op_num_threads=1`):
 
 | Tahap | mean | P95 |
@@ -348,9 +357,11 @@ Hasil terukur (CPU 16 thread, `intra_op_num_threads=2`, `inter_op_num_threads=1`
 
 - Throughput teoritis: **~1,7 req/s per 1 worker** (P95 ~1,6 req/s). Bottleneck: **CDCN++ ~98%** biaya.
 - RAM proses: **~247 MB per worker** (`246.936 KB` RSS terukur). Naik linear per worker.
-- Karena itu: 2 worker ≈ 494 MB hanya untuk model — hosting gratis dengan batas 512 MB
-  (mis. tier gratis 512 MB) TIDAK cukup. Pilihan aman: HF Spaces Free (16 GB RAM) atau
-  VPS 2-4 GB. Batasi worker = 1-2 dan pasang `Semaphore` agar latensi P95 tidak memburuk.
+- Karena itu: 2 worker ≈ 494 MB hanya untuk model — **Render/Railway Free (512 MB RAM)
+  berisiko OOM** saat worker kedua naik atau saat upload besar masuk. Opsi demo gratis yang
+  aman: **Hugging Face Spaces Free (2 vCPU, 16 GB RAM)**. Produksi sesuai CD-3: VPS
+  **2-4 vCPU / 2-4 GB RAM**. Batasi worker = 1-2 dan pasang `Semaphore` agar latensi P95
+  tidak memburuk.
 - Angka CDCN++ bervariasi antar run (host throttling); jangan klaim throughput produksi dari
   satu run tunggal. Ukur ulang di VPS target sebelum go-live.
 
@@ -361,7 +372,11 @@ ditolak CDCN++ walau cosine terhadap referensi tinggi.
 Keterbatasan yang harus disampaikan apa adanya:
 
 1. `cdcnpp_center8_24_v1` adalah **baseline 4 subjek**. Wajah berkacamata/hijab masih
-   mepet ambang; akurasi pada populasi luas belum teruji.
+   mepet ambang; akurasi pada populasi luas belum teruji. Bukti jujur dari demo webcam:
+   pada sudut HP tertentu di webcam 480p sempat lolos dengan `spoof=0.224` (di bawah
+   `tau_live=0.44`) sebelum akhirnya tertangkap pada frame berikutnya dengan `spoof=0.710`.
+   Artinya liveness v1 masih bergantung sudut/pencahayaan — jangan jadikan satu frame
+   sebagai bukti kelayakan produksi.
 2. Rencana upgrade `cdcnpp_center8_24_v2` (30 subjek, setelah etik) bersifat **drop-in**:
    arsitektur, input, dan `score_mode` tidak berubah, jadi **embedding ArcFace lama tetap
    sah dan user TIDAK perlu enroll ulang** — hanya `liveness_model_version` yang berubah.

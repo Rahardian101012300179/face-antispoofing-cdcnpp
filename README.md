@@ -63,21 +63,40 @@ Jalur torch (training/verifikasi arsitektur) memakai venv terpisah `venv/`
 
 ## Hasil evaluasi offline
 
+**Evaluasi offline** (dataset `live/` vs `spoof/`, `scripts/eval_arcface_cdcn.py`):
+
 | Metrik | Hasil |
 |---|---|
-| Cosine Genuine (subjek sama) | **0,9427** |
-| Cosine Impostor (subjek beda) | **0,0061** |
+| Cosine Genuine (subjek sama) | mean **0,9427** |
+| Cosine Impostor (subjek beda) | mean **0,0061** |
+| EER | **~0,00%** (separasi sempurna pada data uji) |
 | Fail-Fast Spoof | **90/90** sampel spoof ditolak CDCN++ |
-| Latensi CPU (1 worker, batch 1) | mean **589 ms** / P95 **608 ms** (~1,7 req/s) |
-| RAM proses | **~247 MB** per worker (bottleneck: CDCN++ ~98% biaya) |
+| Latensi CPU (1 worker, batch 1) | mean **589,00 ms** / P95 **608,44 ms** (~1,70 req/s) |
+| RAM proses | **~247 MB** per worker (bottleneck: CDCN++ 98,3% biaya) |
+| Ukuran 3 file ONNX | **24,06 MiB** |
 
-Angka di atas dari run terbatas (baseline 4 subjek); ukur ulang di VPS target sebelum go-live.
+**Demo webcam live** (satu subjek, pencahayaan ruangan, `scripts/demo_pipeline_onnx.py`):
+
+| Skenario | Cosine / spoof |
+|---|---|
+| Wajah asli (Genuine) | cosine **0,851** |
+| Wajah orang lain (Impostor) | cosine **0,234** |
+| Foto HP di depan kamera (Spoof) | spoof **0,710** |
+
+Angka di atas dari run terbatas (baseline 4 subjek): liveness v1 masih bergantung sudut dan
+pencahayaan (pada sudut HP tertentu pernah lolos `spoof=0.224` di webcam 480p). Ukur ulang di
+VPS target sebelum go-live.
 
 ## Integrasi Backend/Frontend
 
-Panduan lengkap — flow end-to-end, kontrak `enroll`/`enroll_multi`/`verify`, tabel kode
-status, contoh JSON, contoh server FastAPI (`lifespan` + `asyncio.to_thread` + `Semaphore`),
-dan keterbatasan v1 — ada di **[docs/INTEGRATION.md](docs/INTEGRATION.md)**.
+### 📘 **[docs/INTEGRATION.md](docs/INTEGRATION.md)** — panduan satu pintu untuk tim Backend & Frontend
+
+Isinya: diagram flow end-to-end (getUserMedia -> Geofence PostGIS -> pipeline Fail-Fast
+RAM-only -> Supabase `real[]` 512-D), kontrak `enroll` / `enroll_multi` / `verify`, tabel
+9 kode status + contoh payload JSON lengkap (termasuk `rec_model_version` &
+`liveness_model_version`), struktur wajib folder `models/`, contoh server FastAPI
+(`lifespan` + `asyncio.to_thread` + `Semaphore`), serta benchmark, kebutuhan resource, dan
+keterbatasan v1.
 
 ## Aturan proyek
 
