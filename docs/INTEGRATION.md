@@ -382,7 +382,7 @@ Hasil terukur (host: **Intel Core i5-12500H, 12 core / 16 logical**, 16 thread t
   + glue Python yang hanya ada di jalur gabungan (per-model diukur standalone), bukan
   perbedaan model. Jangan mencampur angka per-model run A dengan TOTAL run B — host
   throttling membuat TOTAL bisa melompat (pernah terukur 1223 ms di run lain).
-- Throughput teoritis: **~1,67 req/s per 1 worker** (P95 ~1,60 req/s). Bottleneck: **CDCN++ ~96,5%** biaya.
+- Throughput teoritis: **~1,67 req/s per 1 worker** (P95 ~1,60 req/s). Bottleneck: **CDCN++ ~94,3%** biaya end-to-end (563,26 / 597,22 ms).
 - RAM proses: **~247 MB per worker** (`246.936 KB` RSS terukur). Naik linear per worker.
 - Karena itu: 2 worker ≈ 494 MB hanya untuk model — **Render/Railway Free (512 MB RAM)
   berisiko OOM** saat worker kedua naik atau saat upload besar masuk. Opsi demo gratis yang
@@ -392,9 +392,13 @@ Hasil terukur (host: **Intel Core i5-12500H, 12 core / 16 logical**, 16 thread t
 - Angka CDCN++ bervariasi antar run (host throttling); jangan klaim throughput produksi dari
   satu run tunggal. Ukur ulang di VPS target sebelum go-live.
 
-Evaluasi offline terakhir (dijalankan tim di env inferensi): **Genuine 0,9427 vs
-Impostor 0,0061** (margin besar, terpisah) dan **Fail-Fast Spoof 90/90** sampel spoof
-ditolak CDCN++ walau cosine terhadap referensi tinggi.
+Evaluasi offline terakhir (env inferensi, `eval_arcface_cdcn.py --data-dir processed_frames
+--pad-cropped`), **hanya split `test` murni** (`subjek_04`, nol kebocoran data latih) yang
+diklaim untuk CDCN++: liveness **BPCER 0/67 = 0,00%**, **APCER 0/119 = 0,00%**, **ACER 0,00%**
+(0 gagal deteksi, `tau_live=0.44`), dan fail-fast **30/30 ditolak `SPOOF_DETECTED`** (30/30
+lolos cosine ArcFace 0,82-0,85 di `audit_mode=True`). ArcFace pralatih lintas split (valid
+karena bobot pretrained): Genuine n=900 min 0,8073 / mean 0,9427 / max 0,9925 vs Impostor
+n=300 min -0,0445 / mean 0,0061 / max 0,0990 (EER ~0,00%).
 
 Keterbatasan yang harus disampaikan apa adanya:
 

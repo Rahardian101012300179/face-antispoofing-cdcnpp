@@ -192,7 +192,86 @@ def main():
         print(f"[STAT] GLOBAL   EER ~ {100 * (far[k] + frr[k]) / 2:.2f}% pada threshold "
               f"{grid[k]:+.4f}")
 
+    print()
+    # ------------------------------------------------------------------
+    # [LIVENESS-ONLY] BPCER/APCER/ACER pada SEMUA sampel live & spoof (tanpa cap),
+    # keputusan MURNI dari spoof_score vs tau_live (tau_face tidak dipakai).
+    # Sampel yang gagal deteksi (spoof_score is None) DIKELUARKAN dari denominator;
+    # bila tidak ada sampel yang benar-benar dievaluasi CDCN++ -> cetak N/A (bukan
+    # 0.00% palsu).
+    # ------------------------------------------------------------------
+    print(f"[LIVENESS-ONLY] semua sampel, tau_live={args.tau_live} | keputusan hanya "
+          f"dari skor CDCN++ (tau_face={args.tau_face} tidak dipakai)")
+    if "test" in per_split:
+        print("[LIVENESS-ONLY] split 'test' murni = angka yang boleh diklaim "
+              "(nol kebocoran data latih train/val).")
+    # verify() wajib menerima embedding referensi; keputusan liveness terjadi SEBELUM
+    # pencocokan, jadi dummy unit vector 512-D tidak memengaruhi BPCER/APCER (dan
+    # mencegah ValueError saat wajah lolos liveness lalu masuk cosine_similarity).
+    dummy_ref = np.zeros(512, dtype=np.float32)
+    dummy_ref[0] = 1.0
+
+    def liveness_score(path):
+        """Skor spoof CDCN++ per citra, atau None bila tidak ada wajah (fail-fast)."""
+        r = pipe.verify(load(path), dummy_ref, tau_live=args.tau_live,
+                        tau_face=args.tau_face, audit_mode=False,
+                        enforce_resolution=False, min_face_ratio=0.0)
+        return r["spoof_score"]
+
+    def pct(num, den):
+        return f"{100.0 * num / den:6.2f}%" if den else "   N/A"
+
+    def acer_str(n_bpcer, eval_live, n_apcer, eval_spoof):
+        if not eval_live or not eval_spoof:
+            return "   N/A"
+        return f"{100.0 * (n_bpcer / eval_live + n_apcer / eval_spoof) / 2:6.2f}%"
+
+    lv_tot = [0, 0, 0, 0, 0, 0]  # n_live, eval_live, bpcer, n_spoof, eval_spoof, apcer
+    for name, live_paths, spoof_paths in splits:
+        n_live = eval_live = n_bpcer = 0
+        n_spoof = eval_spoof = n_apcer = 0
+        for p in live_paths:
+            n_live += 1
+            s = liveness_score(p)
+            if s is None:
+                continue
+            eval_live += 1
+            if s >= args.tau_live:
+                n_bpcer += 1
+        for p in spoof_paths:
+            n_spoof += 1
+            s = liveness_score(p)
+            if s is None:
+                continue
+            eval_spoof += 1
+            if s < args.tau_live:
+                n_apcer += 1
+        lv_tot[0] += n_live; lv_tot[1] += eval_live; lv_tot[2] += n_bpcer
+        lv_tot[3] += n_spoof; lv_tot[4] += eval_spoof; lv_tot[5] += n_apcer
+        print(f"[LIVENESS-ONLY] {name:<8} live : n={n_live:<4} eval={eval_live:<4} "
+              f"gagal_deteksi={n_live - eval_live:<4} -> BPCER {n_bpcer}/{eval_live} = "
+              f"{pct(n_bpcer, eval_live)}")
+        print(f"[LIVENESS-ONLY] {name:<8} spoof: n={n_spoof:<4} eval={eval_spoof:<4} "
+              f"gagal_deteksi={n_spoof - eval_spoof:<4} -> APCER {n_apcer}/{eval_spoof} = "
+              f"{pct(n_apcer, eval_spoof)} | ACER = "
+              f"{acer_str(n_bpcer, eval_live, n_apcer, eval_spoof)}")
+    print(f"[LIVENESS-ONLY] TOTAL    live : n={lv_tot[0]:<4} eval={lv_tot[1]:<4} "
+          f"gagal_deteksi={lv_tot[0] - lv_tot[1]:<4} -> BPCER {lv_tot[2]}/{lv_tot[1]} = "
+          f"{pct(lv_tot[2], lv_tot[1])}")
+    print(f"[LIVENESS-ONLY] TOTAL    spoof: n={lv_tot[3]:<4} eval={lv_tot[4]:<4} "
+          f"gagal_deteksi={lv_tot[3] - lv_tot[4]:<4} -> APCER {lv_tot[5]}/{lv_tot[4]} = "
+          f"{pct(lv_tot[5], lv_tot[4])} | ACER = "
+          f"{acer_str(lv_tot[2], lv_tot[1], lv_tot[5], lv_tot[4])}")
+    if not lv_tot[1] or not lv_tot[4]:
+        print("[LIVENESS-ONLY] CATATAN: ada kelas tanpa sampel tereksekusi CDCN++ "
+              "(semua gagal deteksi / folder kosong) -> metriknya N/A, bukan 0.00%.")
+    if any(n != "test" for n in per_split):
+        print("[LIVENESS-ONLY] PERINGATAN: TOTAL di atas mencampur split train/val "
+              "(model dilatih di sana) -> hanya 'test' yang valid sebagai klaim liveness.")
+
     tested = audit_pass = gate_reject = 0
+    ff_test = [0, 0, 0]   # [n_test, audit_pass, gate_reject] khusus split 'test'
+    ff_other = [0, 0, 0]
     print()
     for name, (live_embs, spoof_embs) in per_split.items():
         if not live_embs or not spoof_embs:
@@ -213,6 +292,8 @@ def main():
         audit_pass += n_pass
         gate_reject += n_rej
         tested += n_test
+        bucket = ff_test if name == "test" else ff_other
+        bucket[0] += n_test; bucket[1] += n_pass; bucket[2] += n_rej
         print(f"[FASTFAIL] {name}: referensi {os.path.basename(ref_path)} | {n_test} sampel spoof "
               f"| tau_live={args.tau_live} tau_face={args.tau_face}")
         print(f"[FASTFAIL] {name}: audit_mode=True -> {n_pass}/{n_test} lolos cosine "
@@ -226,6 +307,15 @@ def main():
     if tested:
         print(f"[FASTFAIL] TOTAL: {audit_pass}/{tested} lolos cosine di audit_mode, "
               f"{gate_reject}/{tested} ditolak SPOOF_DETECTED")
+        if ff_test[0]:
+            print(f"[FASTFAIL] TEST (murni): {ff_test[1]}/{ff_test[0]} lolos cosine, "
+                  f"{ff_test[2]}/{ff_test[0]} ditolak SPOOF_DETECTED  <- angka klaim generalisasi")
+        if ff_other[0]:
+            print(f"[FASTFAIL] LAIN (train/val, {ff_other[0]} sampel): {ff_other[1]} lolos cosine, "
+                  f"{ff_other[2]} ditolak SPOOF_DETECTED")
+            print("[FASTFAIL] PERINGATAN: split train/val ada di data latih model, jadi "
+                  "hasilnya HANYA valid untuk ArcFace pra-latih (embedding), BUKAN klaim "
+                  "generalisasi CDCN++.")
     else:
         print("[FASTFAIL] dilewati: tidak ada pasangan live+spoof yang terdeteksi")
 
